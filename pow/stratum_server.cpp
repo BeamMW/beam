@@ -131,7 +131,7 @@ bool Server::on_login(uint64_t from, const Login& login) {
         conn->set_logged_in();
         loginSuccess = true;
     } else {
-        BEAM_LOG_INFO() << STS << "peer login failed, key=" << login.api_key;
+        BEAM_LOG_INFO() << STS << "peer login failed from " << io::Address::from_u64(from);
     }
 
     Result res(login.id, loginSuccess ? stratum::no_error : stratum::login_failed);
@@ -165,8 +165,19 @@ bool Server::on_solution(uint64_t from, const Solution& sol) {
 	    }
 	}
 
+    Block::PoW pow;
+    if (!_recentResult.onBlockFound || !sol.fill_pow(pow))
+    {
+        // no job handed out yet, or the nonce/output don't parse: nothing to verify
+        Result res(sol.id, stratum::solution_rejected);
+        append_json_msg(_fw, res);
+        bool sent = _connections[from]->send_msg(_currentMsg, true);
+        _currentMsg.clear();
+        return sent;
+    }
+
 	_recentResult.id = sol.id;
-    sol.fill_pow(_recentResult.pow);
+    _recentResult.pow = pow;
 
     BEAM_LOG_INFO() << STS << "solution to " << sol.id << " from " << io::Address::from_u64(from);
 	IExternalPOW::BlockFoundResult result = _recentResult.onBlockFound();
@@ -322,6 +333,7 @@ bool Server::Connection::on_message(const stratum::Login& login) {
 }
 
 bool Server::Connection::on_message(const stratum::Solution& solution) {
+    if (!_loggedIn) return false; // only an authenticated miner submits solutions; false drops the connection
     return _owner.on_solution(_id, solution);
 }
 

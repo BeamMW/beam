@@ -18,6 +18,7 @@
 #include "p2p/line_protocol.h"
 #include "utility/helpers.h"
 #include "utility/logger.h"
+#include <cstring>
 
 using namespace beam;
 
@@ -58,6 +59,46 @@ int json_creation_test() {
         nErrors = 255;
     }
 
+    return nErrors;
+}
+
+// a message without one of its required fields is rejected, never handed to the callback
+int missing_fields_test() {
+    using namespace beam::stratum;
+
+    struct Counter : ParserCallback {
+        int solutions = 0, logins = 0;
+        bool on_message(const Solution&) override { ++solutions; return true; }
+        bool on_message(const Login&) override { ++logins; return true; }
+        bool on_stratum_error(ResultCode) override { return false; }
+    } cb;
+
+    int nErrors = 0;
+    const char* msgs[] = {
+        "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"solution\"}",
+        "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"solution\",\"nonce\":\"00\"}",
+        "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"login\"}",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"login\",\"api_key\":\"x\"}",
+    };
+    for (const char* m : msgs) {
+        if (parse_json_msg(m, strlen(m), cb)) {
+            BEAM_LOG_ERROR() << "accepted: " << m;
+            ++nErrors;
+        }
+    }
+    if (cb.solutions || cb.logins) {
+        BEAM_LOG_ERROR() << "callback reached: solutions=" << cb.solutions << " logins=" << cb.logins;
+        ++nErrors;
+    }
+
+    Solution bad("1", Block::PoW());
+    bad.nonce = "zzzz";
+    bad.output = "zzzzzz";
+    Block::PoW pow;
+    if (bad.fill_pow(pow)) {
+        BEAM_LOG_ERROR() << "fill_pow accepted invalid hex";
+        ++nErrors;
+    }
     return nErrors;
 }
 
@@ -112,6 +153,7 @@ int main() {
     const int logLevel = BEAM_LOG_LEVEL_VERBOSE;
     auto logger = Logger::create(logLevel, logLevel);
     auto res = json_creation_test();
+    res += missing_fields_test();
     gen_examples();
     return res;
 }

@@ -92,9 +92,10 @@ void append_base(json& o, const Message& m) {
 
 ResultCode parse_base(const json& o, Message& m) {
     try {
-        m.id = o[l_id].get<std::string>();
+        // at() throws on a missing key, operator[] on a const json is assert-only
+        m.id = o.at(l_id).get<std::string>();
         if (m.id.empty()) return empty_id;
-        m.method_str = o[l_method].get<std::string>();
+        m.method_str = o.at(l_method).get<std::string>();
         m.method = get_method(m.method_str);
         if (m.method == 0) return unknown_method;
     } catch (const std::exception& e) {
@@ -108,23 +109,23 @@ template <typename M> void parse(const json& o, M& m)
 {}
 
 template<> void parse(const json& o, Login& m) {
-    m.api_key = o[l_api_key].get<std::string>();
+    m.api_key = o.at(l_api_key).get<std::string>();
 }
 
 template<> void parse(const json& o, Job& m) {
-    m.input = o[l_input].get<std::string>();
-    m.difficulty = o[l_difficulty];
-    m.height = o[l_height];
+    m.input = o.at(l_input).get<std::string>();
+    m.difficulty = o.at(l_difficulty);
+    m.height = o.at(l_height);
 }
 
 template<> void parse(const json& o, Solution& m) {
-    m.nonce = o[l_nonce].get<std::string>();
-    m.output = o[l_output].get<std::string>();
+    m.nonce = o.at(l_nonce).get<std::string>();
+    m.output = o.at(l_output).get<std::string>();
 }
 
 template<> void parse(const json& o, Result& m) {
-    m.code = o[l_code];
-    m.description = o[l_description].get<std::string>();
+    m.code = o.at(l_code);
+    m.description = o.at(l_description).get<std::string>();
     m.nonceprefix = o.value(l_nonceprefix, std::string());
 }
 
