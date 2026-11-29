@@ -21,6 +21,10 @@ namespace beam::wallet
         // TODO:DEX CHECK, set in simple tx builder
         //m_Lifetime = 0; // disable auto max height adjustment
 
+        // The taker (sender) proposes the kernel height range and broadcasts the tx. A long validity would let it hold
+        // the co-signed swap and broadcast it only if the price moves, while the maker's coins stay reserved.
+        m_ReceiverMaxLifetime = kDefaultTxLifetime;
+
         GetParameter(TxParameterID::DexReceiveAsset, m_ReceiveAssetID);
         GetParameter(TxParameterID::DexReceiveAmount, m_ReceiveAmount);
         GetParameter(TxParameterID::DexOrderID, m_orderID);

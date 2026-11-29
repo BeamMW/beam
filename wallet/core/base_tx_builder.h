@@ -229,6 +229,7 @@ namespace beam::wallet
         ~MutualTxBuilder() override = default;
 
         bool m_IsSender = false;
+        Height m_ReceiverMaxLifetime; // the longest kernel validity the receiver co-signs, counted from its tip
 
         struct Status
             :public SimpleTxBuilder::Status

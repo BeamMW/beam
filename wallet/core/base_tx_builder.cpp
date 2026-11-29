@@ -1008,6 +1008,7 @@ namespace beam::wallet
 
     MutualTxBuilder::MutualTxBuilder(BaseTransaction& tx, SubTxID subTxID)
         :SimpleTxBuilder(tx, subTxID)
+        ,m_ReceiverMaxLifetime(Rules::get().MaxKernelValidityDH)
     {
         GetParameter(TxParameterID::IsSender, m_IsSender);
 
@@ -1256,13 +1257,15 @@ namespace beam::wallet
         // receiver is allowed to adjust what was suggested by the sender
         if (!m_IsSender)
         {
-            // both come from the peer. A kernel can't live longer than MaxKernelValidityDH anyway, and the tx must expire with it
+            // both come from the peer. A kernel can't live longer than MaxKernelValidityDH anyway, and the tx must expire with it.
+            // Some tx types bound it further (m_ReceiverMaxLifetime)
             Block::SystemState::Full s;
             if (m_Tx.GetTip(s))
             {
-                Height hLimit = s.get_Height() + Rules::get().MaxKernelValidityDH;
+                Height dhMax = std::min(m_ReceiverMaxLifetime, Rules::get().MaxKernelValidityDH);
+                Height hLimit = s.get_Height() + dhMax;
                 if (m_Lifetime)
-                    m_Height.m_Max = s.get_Height() + std::min(m_Lifetime, Rules::get().MaxKernelValidityDH);
+                    m_Height.m_Max = s.get_Height() + std::min(m_Lifetime, dhMax);
                 std::setmin(m_Height.m_Max, hLimit);
             }
         }

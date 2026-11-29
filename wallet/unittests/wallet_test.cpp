@@ -29,6 +29,7 @@
 #endif // BEAM_ATOMIC_SWAP_SUPPORT
 #ifdef BEAM_ASSET_SWAP_SUPPORT
 #include "wallet/transactions/dex/dex_tx.h"
+#include "wallet/transactions/dex/dex_tx_builder.h"
 #endif  // BEAM_ASSET_SWAP_SUPPORT
 #include "wallet/client/wallet_client.h"
 #include "utility/test_helpers.h"
@@ -4397,6 +4398,66 @@ namespace
         }
     }
 
+#ifdef BEAM_ASSET_SWAP_SUPPORT
+    void TestDexMakerLifetimeCap()
+    {
+        cout << "\nTesting the DEX maker caps the kernel validity the taker proposes...\n";
+
+        io::Reactor::Ptr mainReactor{ io::Reactor::create() };
+        io::Reactor::Scope scope(*mainReactor);
+
+        TestNode node;
+        TestWalletRig maker(createReceiverWalletDB(), [](auto) {});
+
+        auto getTipHeight = [&]()
+        {
+            Block::SystemState::Full tip;
+            return maker.m_WalletDB->get_History().get_Tip(tip) ? tip.get_Height() : Height(0);
+        };
+
+        // wait for the maker to have a tip
+        io::Timer::Ptr poll = io::Timer::create(*mainReactor);
+        poll->start(10, true, [&]() { if (getTipHeight()) mainReactor->stop(); });
+        io::Timer::Ptr timer = io::Timer::create(*mainReactor);
+        timer->start(5000, false, [mainReactor]() { mainReactor->stop(); });
+        mainReactor->run();
+
+        const Height hTip = getTipHeight();
+        WALLET_CHECK(hTip);
+
+        struct Probe :public DexSimpleSwapBuilder
+        {
+            using DexSimpleSwapBuilder::DexSimpleSwapBuilder;
+            Height Finalyze()
+            {
+                FinalyzeMaxHeight();
+                return m_Height.m_Max;
+            }
+        };
+
+        DexTransaction::Creator dexCreator(maker.m_WalletDB);
+        BaseTransaction::Creator& creator = dexCreator;
+
+        // what the taker's first message may carry: Lifetime and PeerMaxHeight
+        auto finalyze = [&](Height lifetime, Height hPeerMax)
+        {
+            auto pTx = creator.Create(BaseTransaction::TxContext(*maker.m_Wallet, *maker.m_Wallet, GenerateTxID()));
+            pTx->SetParameter(TxParameterID::IsSender, false);
+            pTx->SetParameter(TxParameterID::Lifetime, lifetime);
+            pTx->SetParameter(TxParameterID::PeerMaxHeight, hPeerMax);
+
+            auto pBld = std::make_shared<Probe>(*pTx);
+            Height hMax = pBld->Finalyze();
+            cout << "lifetime=" << lifetime << " peerMax=" << hPeerMax << " -> MaxHeight=" << hMax << " tip=" << hTip << endl;
+            return hMax;
+        };
+
+        WALLET_CHECK(finalyze(Rules::get().MaxKernelValidityDH, MaxHeight) == hTip + kDefaultTxLifetime); // long lifetime
+        WALLET_CHECK(finalyze(0, Height(1) << 62) == hTip + kDefaultTxLifetime); // no lifetime, far PeerMaxHeight
+        WALLET_CHECK(finalyze(50, MaxHeight) == hTip + 50); // a shorter one is kept
+    }
+#endif  // BEAM_ASSET_SWAP_SUPPORT
+
     void TestShieldedCoinTxID()
     {
         cout << "\nTesting incoming shielded coin cannot modify existing txs...\n";
@@ -6340,6 +6401,9 @@ int main()
     TestUnsolicitedSenderRole();
     TestUnsolicitedSelfSplit();
     TestIncomingTxLifetimeCap();
+#ifdef BEAM_ASSET_SWAP_SUPPORT
+    TestDexMakerLifetimeCap();
+#endif  // BEAM_ASSET_SWAP_SUPPORT
     TestMalformedTxParameter();
 #ifdef BEAM_ATOMIC_SWAP_SUPPORT
     TestSwapRedeemParamsNotSettable();
