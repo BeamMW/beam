@@ -175,6 +175,14 @@ namespace beam::wallet
 #undef THE_MACRO
 
         m_MessageEndpoints.clear();
+
+        if (m_HftSubscribed)
+        {
+            // the subscription ends with the endpoint, a tx destroyed later has nothing left to release
+            m_HftSubscribed = 0;
+            m_NodeEndpoint->DependentSubscribe(false);
+        }
+
         m_NodeEndpoint = nullptr;
 
         // save voucher request manager state

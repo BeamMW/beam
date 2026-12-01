@@ -2181,6 +2181,16 @@ namespace
             timer->cancel();
             WALLET_CHECK(dbSender->getTx(txid)->m_status == wallet::TxStatus::Failed);
         }
+
+        {
+            // the wallet is destroyed while a dependent tx is pending
+            bvm2::ContractInvokeData vData;
+            forge(vData);
+
+            sender.m_Wallet->StartTransaction(
+                CreateTransactionParameters(TxType::Contract)
+                .SetParameter(TxParameterID::ContractDataPacked, vData));
+        }
     }
 
     void TestAppShader2(Rules& r)
