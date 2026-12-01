@@ -1001,10 +1001,16 @@ namespace bvm2 {
 	{
 		return OnHost_Memcmp(get_AddrR(p1, size), get_AddrR(p2, size), size);
 	}
+	// memcmp and strcmp define only the sign of the result, its value depends on the C library and the code path
+	static int32_t CmpSign(int n)
+	{
+		return (n > 0) - (n < 0);
+	}
+
 	BVM_METHOD_HOST(Memcmp)
 	{
 		DischargeMemOp(size);
-		return static_cast<int32_t>(memcmp(p1, p2, size));
+		return CmpSign(memcmp(p1, p2, size));
 	}
 
 	BVM_METHOD(Memis0)
@@ -1054,7 +1060,7 @@ namespace bvm2 {
 	BVM_METHOD_VIA_HOST(Strcmp)
 	BVM_METHOD_HOST(Strcmp)
 	{
-		return static_cast<int32_t>(strcmp(sz1, sz2));
+		return CmpSign(strcmp(sz1, sz2));
 	}
 
 	BVM_METHOD(StackAlloc)
