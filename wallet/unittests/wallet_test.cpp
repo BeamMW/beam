@@ -1991,6 +1991,198 @@ namespace
 
 
 
+    // Invoke data handed back by an app: the user is shown what a rebuild may spend, the app isn't re-run with more
+    // privilege than the caller has, and a rebuilt tx doesn't pay a higher fee than the one first built
+    void TestInvokeDataFromCaller(Rules& r)
+    {
+        printf("Testing contract tx from caller-supplied invoke data...\n");
+
+        io::Reactor::Ptr mainReactor(io::Reactor::create());
+        io::Reactor::Scope scope(*mainReactor);
+
+        string nodePath = "node.db";
+        if (boost::filesystem::exists(nodePath))
+            boost::filesystem::remove(nodePath);
+
+        int completedCount = 0;
+        auto f = [&completedCount, mainReactor](auto txID)
+        {
+            --completedCount;
+            if (completedCount == 0)
+                mainReactor->stop();
+        };
+
+        auto dbSender = createSqliteWalletDB(SenderWalletDB, false, true);
+        auto treasury = createTreasury(dbSender, AmountList{Rules::Coin * 300000});
+
+        Node node;
+        InitNodeToTest(node, r, treasury, nullptr, 32125, 1000, nodePath, {}, true); // a block per second
+        node.m_Cfg.m_Timeout.m_MiningSoftRestart_ms = 100; // a new tx must reach the miner well before its block is solved
+        io::Address nodeAddress;
+        nodeAddress.resolve("127.0.0.1");
+        nodeAddress.port(32125);
+
+        TestWalletRig sender(dbSender, f, TestWalletRig::Type::Regular, false, 0, nodeAddress);
+
+        MyManager man(*sender.m_Wallet);
+        man.set_Privilege(2);
+        MyManager::Compile(man.m_BodyManager, "vault/app.wasm", MyManager::Kind::Manager);
+        MyManager::Compile(man.m_BodyContract, "vault/contract.wasm", MyManager::Kind::Contract);
+
+        man.m_Args["role"] = "manager";
+        man.m_Args["action"] = "create";
+        man.RunSync(1);
+        WALLET_CHECK(man.m_Done && !man.m_Err);
+        WALLET_CHECK(man.DoTx(completedCount));
+
+        man.m_Args["action"] = "view";
+        man.RunSync(1);
+        WALLET_CHECK(man.m_Done && !man.m_Err);
+
+        std::string sCid;
+        WALLET_CHECK(man.get_OutpStr("\"cid\": \"", sCid, bvm2::ContractID::nTxtLen));
+
+        const Amount deposit = 377000;
+
+        // a deposit as the app builds it, then turned into a dependent tx whose parent context doesn't exist:
+        // the node refuses it and the wallet rebuilds the tx by running the app the data carries
+        auto forge = [&](bvm2::ContractInvokeData& vData)
+        {
+            man.m_Args["cid"] = sCid;
+            man.m_Args["role"] = "my_account";
+            man.m_Args["action"] = "deposit";
+            man.m_Args["amount"] = std::to_string(deposit);
+            man.RunSync(1);
+            WALLET_CHECK(man.m_Done && !man.m_Err);
+
+            vData = man.get_InvokeData();
+            WALLET_CHECK(vData.m_vec.size() == 1);
+
+            Block::SystemState::Full sTip;
+            dbSender->get_History().get_Tip(sTip);
+
+            auto& e = vData.m_vec.front();
+            e.m_Flags |=
+                bvm2::ContractInvokeEntry::Flags::Dependent |
+                bvm2::ContractInvokeEntry::Flags::SaveAppInvoke |
+                bvm2::ContractInvokeEntry::Flags::SaveSpendMax;
+            e.m_ParentCtx.m_Height = sTip.get_Height() + 1;
+            e.m_ParentCtx.m_Hash = 1U;
+            e.m_Spend.clear(); // spends nothing as built
+
+            vData.m_SpendMax[0] = deposit;
+            vData.m_AppInvoke.m_App = man.m_BodyManager;
+            vData.m_AppInvoke.m_Contract = man.m_BodyContract;
+            vData.m_AppInvoke.m_Args = man.m_Args;
+            vData.m_AppInvoke.m_Privilege = 2;
+        };
+
+        ApiInitData data;
+        data.walletDB = sender.m_WalletDB;
+        data.wallet = sender.m_Wallet;
+        data.appId = "appid";
+        data.appName = "appname";
+        data.contracts = IShadersManager::CreateInstance(*sender.m_Wallet, data.appId, data.appName, 0);
+
+        {
+            bvm2::ContractInvokeData vData;
+            forge(vData);
+            WALLET_CHECK(vData.get_FullSpend().empty());
+
+            // what the app's user is asked to approve
+            ApiTest api(data);
+            json req =
+            {
+                {"jsonrpc", "2.0"},
+                {"id", 1},
+                {"method", "process_invoke_data"},
+                {"params", {{"data", toByteBuffer(vData)}}}
+            };
+            std::string sReq = req.dump();
+            auto pres = api.parseAPIRequest(sReq.data(), sReq.size());
+            WALLET_CHECK(pres.is_initialized() && pres->acinfo.appsAllowed);
+            if (pres)
+            {
+                auto it = pres->minfo.spend.find(0);
+                WALLET_CHECK((pres->minfo.spend.end() != it) && (it->second == AmountBig::Number(deposit)));
+            }
+
+            // the app was created with no privilege, the stored data can't claim more
+            boost::optional<TxID> txid;
+            data.contracts->ProcessTxData(toByteBuffer(vData), [&txid](const boost::optional<TxID>& id, boost::optional<std::string>&&) { txid = id; });
+            WALLET_CHECK(txid.is_initialized());
+            if (txid)
+            {
+                bvm2::ContractInvokeData vStored;
+                WALLET_CHECK(storage::getTxParameter(*dbSender, *txid, TxParameterID::ContractDataPacked, vStored));
+                WALLET_CHECK(vStored.m_AppInvoke.m_Privilege == 0);
+
+                // the rebuilt deposit is within the limit and costs the same fee: it goes through
+                completedCount++;
+                mainReactor->run();
+                WALLET_CHECK(dbSender->getTx(*txid)->m_status == wallet::TxStatus::Completed);
+            }
+        }
+
+        {
+            // no explicit max spend: the amounts first built are the limit, a rebuild that spends slightly more is refused
+            bvm2::ContractInvokeData vData;
+            forge(vData);
+
+            auto& e = vData.m_vec.front();
+            e.m_Flags &= ~bvm2::ContractInvokeEntry::Flags::SaveSpendMax;
+            vData.m_SpendMax.clear();
+            e.m_Spend[0] = deposit - deposit / 200; // the rebuild spends 0.5% more
+
+            auto txid = sender.m_Wallet->StartTransaction(
+                CreateTransactionParameters(TxType::Contract)
+                .SetParameter(TxParameterID::ContractDataPacked, vData));
+
+            auto timer = io::Timer::create(*mainReactor);
+            timer->start(30000, false, [mainReactor]() { mainReactor->stop(); });
+            completedCount++;
+            mainReactor->run();
+            timer->cancel();
+            WALLET_CHECK(dbSender->getTx(txid)->m_status == wallet::TxStatus::Failed);
+        }
+
+        {
+            // the rebuild deploys an oversized contract instead, which costs a higher fee than the deposit first built
+            bvm2::ContractInvokeData vData;
+            forge(vData);
+
+            Block::SystemState::Full sTip;
+            dbSender->get_History().get_Tip(sTip);
+            Amount feeFirst = vData.get_FullFee(sTip.get_Height() + 1);
+
+            MyManager::Compile(man.m_BodyContract, "vault_anon/contract.wasm", MyManager::Kind::Contract);
+            man.m_BodyContract.resize(40000); // the trailing bytes are never executed, but are paid for
+            man.m_Args.clear();
+            man.m_Args["role"] = "manager";
+            man.m_Args["action"] = "create";
+            man.RunSync(1);
+            WALLET_CHECK(man.m_Done && !man.m_Err);
+            Amount feeRebuilt = man.get_InvokeData().get_FullFee(sTip.get_Height() + 1);
+            printf("fee first=%llu, rebuilt=%llu\n", (unsigned long long) feeFirst, (unsigned long long) feeRebuilt);
+            WALLET_CHECK(feeRebuilt > feeFirst);
+
+            vData.m_AppInvoke.m_Contract = man.m_BodyContract;
+            vData.m_AppInvoke.m_Args = man.m_Args;
+
+            auto txid = sender.m_Wallet->StartTransaction(
+                CreateTransactionParameters(TxType::Contract)
+                .SetParameter(TxParameterID::ContractDataPacked, vData));
+
+            // refused on every rebuild, the tx expires. The timer only keeps a tx that never ends from hanging the test
+            auto timer = io::Timer::create(*mainReactor);
+            timer->start(30000, false, [mainReactor]() { mainReactor->stop(); });
+            completedCount++;
+            mainReactor->run();
+            timer->cancel();
+            WALLET_CHECK(dbSender->getTx(txid)->m_status == wallet::TxStatus::Failed);
+        }
+    }
+
     void TestAppShader2(Rules& r)
     {
         printf("Testing upgradable2...\n");
@@ -6515,6 +6707,7 @@ int main()
     r.pForks[4].m_Height = 1;
     r.UpdateChecksum();
     TestAppShader1(r);
+    TestInvokeDataFromCaller(r);
     TestAppShader2(r);
     TestAppShader3(r);
     TestAppShader4(r);

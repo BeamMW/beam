@@ -940,7 +940,7 @@ namespace beam::wallet
         info.fee = realData.get_FullFee(getWallet()->get_TipHeight());
         info.confirm_comment = getOptionalParam<std::string>(params, "confirm_comment");
 
-        const auto fullSpend = realData.get_FullSpend();
+        const auto fullSpend = realData.get_SpendWorstCase();
         for (const auto& spend: fullSpend)
         {
             if (spend.second < 0)

@@ -330,6 +330,22 @@ namespace beam::bvm2 {
         return fm;
     }
 
+	bool ContractInvokeData::HasExplicitMaxSpend() const
+	{
+		return !m_vec.empty() && (ContractInvokeEntry::Flags::SaveSpendMax & m_vec.front().m_Flags);
+	}
+
+	FundsMap ContractInvokeData::get_SpendWorstCase() const
+	{
+		FundsMap fm = get_FullSpend();
+
+		if (HasExplicitMaxSpend())
+			for (const auto& x : m_SpendMax)
+				fm[x.first] = x.second;
+
+		return fm;
+	}
+
 	void ContractInvokeDataBase::Reset()
 	{
 		m_vec.clear();

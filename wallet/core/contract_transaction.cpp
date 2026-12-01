@@ -84,6 +84,24 @@ namespace beam::wallet
             intrusive::multiset_autoclear<HftVariant> m_Variants;
             bvm2::FundsMap m_SpendInitial;
 
+            // the lowest contract fee among the variants built so far. Never above the fee of the 1st one, which the user approved
+            Amount get_FeeLowest() const
+            {
+                Amount ret = std::numeric_limits<Amount>::max();
+                for (const auto& x : m_Variants)
+                {
+                    Amount fee = 0;
+                    for (const auto& pKrn : x.m_Tx.m_vKernels)
+                    {
+                        auto t = pKrn->get_Subtype();
+                        if ((TxKernel::Subtype::ContractCreate == t) || (TxKernel::Subtype::ContractInvoke == t))
+                            fee += pKrn->m_Fee;
+                    }
+                    std::setmin(ret, fee);
+                }
+                return ret;
+            }
+
             intrusive::multiset_autoclear<HftVariant>::iterator FindVariantFrom(Height h)
             {
                 HeightHash hh;
@@ -482,40 +500,20 @@ namespace beam::wallet
             }
         };
 
-        bool IsSpendWithinLimitsUns(Amount v0, Amount v1) const
+        static bool IsFeeWithinLimits(Amount fee, Amount feeApproved)
         {
-            if (v1 <= v0)
-                return true;
-
-            if (m_ExplicitMaxSpend)
-                return false;
-
-            Amount dv = v1 - v0;
-            return dv <= v0 / 100; // assume implicit threshold is 1%
+            // the charge may change a little when the app runs on a different state
+            return (fee <= feeApproved) || (fee - feeApproved <= feeApproved / 100);
         }
 
         bool IsSpendWithinLimits(const bvm2::FundsMap& fm) const
         {
+            // the limits are either set by the app explicitly (max spend), or are the exact amounts of the 1st variant. No implicit slippage
             for (FundsCmpWalker fcw(m_ExplicitMaxSpend ? m_Data.m_SpendMax : m_HftState.m_SpendInitial, fm); fcw.MoveNext(); )
             {
-                if (fcw.m_pm1.m_Val > 0)
-                {
-                    // spending
-                    if (fcw.m_pm0.m_Val <= 0)
-                        return false;
-
-                    if (!IsSpendWithinLimitsUns(fcw.m_pm0.m_Val, fcw.m_pm1.m_Val))
-                        return false;
-                }
-                else
-                {
-                    // receiving
-                    if (fcw.m_pm0.m_Val >= 0)
-                        continue;
-
-                    if (!IsSpendWithinLimitsUns(0-fcw.m_pm1.m_Val, 0-fcw.m_pm0.m_Val))
-                        return false;
-                }
+                // positive: spend, negative: receive
+                if (fcw.m_pm1.m_Val > fcw.m_pm0.m_Val)
+                    return false; // spends more, or receives less
             }
 
             return true;
@@ -531,8 +529,7 @@ namespace beam::wallet
 
         GetParameter(TxParameterID::ContractDataPacked, builder.m_Data, GetSubTxID());
 
-        if (!builder.m_Data.m_vec.empty() && (bvm2::ContractInvokeEntry::Flags::SaveSpendMax & builder.m_Data.m_vec.front().m_Flags))
-            builder.m_ExplicitMaxSpend = true;
+        builder.m_ExplicitMaxSpend = builder.m_Data.HasExplicitMaxSpend();
 
         {
             ByteBuffer buf;
@@ -638,6 +635,7 @@ namespace beam::wallet
                 if (builder.m_pParentCtx && (builder.m_pParentCtx->m_Hash == hvCtx))
                 {
                     BEAM_LOG_INFO() << "same state";
+                    UpdateOnNextTip(); // a new block changes the state too, and no dependent notification comes with it
                     return false; // retry when the state changes
                 }
 
@@ -725,19 +723,37 @@ namespace beam::wallet
                 return true;
             }
 
+            auto getFee = [&](uint32_t i)
+            {
+                const auto& cdata = vData.m_vec[i];
+                if (cdata.IsAdvanced())
+                    return cdata.m_Adv.m_Fee; // can't change!
+
+                Amount fee = cdata.get_FeeMin(builder.m_Height.m_Min);
+                if (!i)
+                    std::setmax(fee, builder.m_Fee);
+                return fee;
+            };
+
+            if (vData.m_IsSender && !builder.m_HftState.m_Variants.empty())
+            {
+                // the user approved the fee of the 1st variant, a rebuilt tx must not pay noticeably more
+                Amount feeTotal = 0;
+                for (uint32_t i = 0; i < vData.m_vec.size(); i++)
+                    feeTotal += getFee(i);
+
+                if (!MyBuilder::IsFeeWithinLimits(feeTotal, builder.m_HftState.get_FeeLowest()))
+                {
+                    builder.OnRebuildFailed();
+                    BEAM_LOG_INFO() << "fee too large";
+                    return true;
+                }
+            }
+
             for (uint32_t i = 0; i < vData.m_vec.size(); i++)
             {
                 const auto& cdata = vData.m_vec[i];
-
-                Amount fee;
-                if (cdata.IsAdvanced())
-                    fee = cdata.m_Adv.m_Fee; // can't change!
-                else
-                {
-                    fee = cdata.get_FeeMin(builder.m_Height.m_Min);
-                    if (!i)
-                        std::setmax(fee, builder.m_Fee);
-                }
+                Amount fee = getFee(i);
 
                 cdata.Generate(*builder.m_pTransaction, *pKdf, builder.m_Height, fee);
 

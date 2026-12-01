@@ -342,6 +342,9 @@ namespace beam::wallet {
                 throw std::runtime_error("failed to deserialize invoke data");
             }
 
+            // the data comes from the caller, a rebuild of the tx must not run the app with more privilege than we have
+            std::setmin(invokeData.m_AppInvoke.m_Privilege, m_Privilege);
+
             std::string sComment = invokeData.get_FullComment();
             ByteBuffer msg(sComment.begin(), sComment.end());
 

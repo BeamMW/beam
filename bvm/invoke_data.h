@@ -191,6 +191,9 @@ namespace beam::bvm2 {
 		AppInvokeData m_AppInvoke;
 		FundsMap m_SpendMax;
 
+		bool HasExplicitMaxSpend() const;
+		FundsMap get_SpendWorstCase() const; // what a rebuilt tx may spend at most, to show the user
+
 		template <typename Archive>
 		void serialize(Archive& ar)
 		{
