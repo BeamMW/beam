@@ -153,6 +153,24 @@ bool EthereumSide::ConfirmLockTx()
                     return;
                 }
 
+                // the contract binds our redeem signature to the lock tx sender, which must be the address we sign for
+                auto toLower = [](std::string s)
+                {
+                    std::transform(s.begin(), s.end(), s.begin(), [](char c) -> char { return static_cast<char>(std::tolower(c)); });
+                    return s;
+                };
+                auto initiatorStr = toLower(txInfo["from"].get<std::string>());
+                auto peerAddrStr = toLower(m_tx.GetMandatoryParameter<std::string>(TxParameterID::AtomicSwapPeerPublicKey));
+
+                if (initiatorStr != peerAddrStr)
+                {
+                    BEAM_LOG_ERROR() << m_tx.GetTxID() << "[" << static_cast<SubTxID>(SubTxIndex::LOCK_TX) << "]"
+                        << " Unexpected sender, expected: " << peerAddrStr << ", got: " << initiatorStr;
+                    m_tx.SetParameter(TxParameterID::InternalFailureReason, TxFailureReason::SwapInvalidContract, false, SubTxIndex::LOCK_TX);
+                    m_tx.UpdateAsync();
+                    return;
+                }
+
                 std::string strValue = ethereum::RemoveHexPrefix(txInfo["value"].get<std::string>());
                 auto amount = ethereum::ConvertStrToUintBig(strValue);
                 uintBig swapAmount = IsERC20Token() ? ECC::Zero : GetSwapAmount();
