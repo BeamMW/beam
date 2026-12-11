@@ -44,6 +44,9 @@ namespace beam::wallet
     TxParameters PrepareSwapTxParamsForTokenization(
         const TxParameters& original);
 
+    // what a swap taken from an offer starts with: only the offer's public fields
+    TxParameters PrepareSwapTxParamsForAccept(const TxParameters& offer);
+
     TxParameters CreateSwapTransactionParameters(
         const boost::optional<TxID>& oTxId = boost::none);
 

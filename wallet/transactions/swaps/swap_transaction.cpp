@@ -165,6 +165,20 @@ namespace beam::wallet
         return res;
     }
 
+    TxParameters PrepareSwapTxParamsForAccept(const TxParameters& offer)
+    {
+        // an offer is data from its maker: anything beyond its public fields (state, secrets, keys) would steer our swap
+        auto res = PrepareSwapTxParamsForTokenization(offer);
+        res.SetParameter(TxParameterID::CreateTime, getTimestamp());
+        res.SetParameter(TxParameterID::IsInitiator, true);
+        res.DeleteParameter(TxParameterID::IsSender);
+        if (auto isBeamSide = res.GetParameter<bool>(TxParameterID::AtomicSwapIsBeamSide); isBeamSide)
+        {
+            res.SetParameter(TxParameterID::IsSender, *isBeamSide);
+        }
+        return res;
+    }
+
     TxParameters CreateSwapTransactionParameters(
         const boost::optional<TxID>& oTxId /*= boost::none*/)
     {

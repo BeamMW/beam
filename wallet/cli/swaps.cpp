@@ -1117,9 +1117,10 @@ boost::optional<TxID> AcceptSwap(const po::variables_map& vm, const IWalletDB::P
         return boost::none;
     }
 
-    FillSwapFee(&(*swapTxParameters), fee, swapFeeRate, *isBeamSide);
+    auto acceptTxParameters = PrepareSwapTxParamsForAccept(*swapTxParameters);
+    FillSwapFee(&acceptTxParameters, fee, swapFeeRate, *isBeamSide);
 
-    return wallet.StartTransaction(*swapTxParameters);
+    return wallet.StartTransaction(acceptTxParameters);
 }
 
 int SetSwapSettings(const po::variables_map& vm, const IWalletDB::Ptr& walletDB, AtomicSwapCoin swapCoin)

@@ -4295,6 +4295,64 @@ namespace
         WALLET_CHECK(!pTx->IsTxParameterExternalSettable(TxParameterID::PeerLockImage, SubTxIndex::BEAM_REFUND_TX));
         WALLET_CHECK(!pTx->IsTxParameterExternalSettable(TxParameterID::PeerLockImage, SubTxIndex::BEAM_LOCK_TX));
     }
+
+    void TestSwapOfferAccept()
+    {
+        cout << "\nTesting a taken swap offer keeps only the public offer fields...\n";
+
+        io::Reactor::Ptr mainReactor{ io::Reactor::create() };
+        io::Reactor::Scope scope(*mainReactor);
+
+        auto makerDB = createSenderWalletDB();
+        auto maker = CreateSwapTransactionParameters();
+        FillSwapTxParams(&maker, *makerDB, 10, 300, 100, AtomicSwapCoin::Ethereum, 2000, 5, true);
+        auto genuine = PrepareSwapTxParamsForTokenization(MirrorSwapTxParams(maker));
+
+        // the maker adds what a real offer never carries
+        auto crafted = genuine;
+        Timestamp oldTime = 1000;
+        uintBig makerSecret = 77U;
+        WalletID someAddr = *genuine.GetParameter<WalletID>(TxParameterID::PeerAddr);
+        crafted.SetParameter(TxParameterID::State, AtomicSwapTransaction::State::HandlingContractTX);
+        crafted.SetParameter(TxParameterID::Status, TxStatus::Pending);
+        crafted.SetParameter(TxParameterID::CreateTime, oldTime);
+        crafted.SetParameter(TxParameterID::IsInitiator, false);
+        crafted.SetParameter(TxParameterID::IsSender, true);
+        crafted.SetParameter(TxParameterID::MyAddr, someAddr);
+        crafted.SetParameter(TxParameterID::AtomicSwapPeerPublicKey, std::string("0x1111111111111111111111111111111111111111"));
+        crafted.SetParameter(TxParameterID::AtomicSwapExternalLockTime, Height(500));
+        crafted.SetParameter(TxParameterID::AtomicSwapSecretPrivateKey, makerSecret, SubTxIndex::BEAM_REDEEM_TX);
+
+        // the offer reaches the taker as a token
+        auto parsed = ParseParameters(std::to_string(crafted));
+        WALLET_CHECK(parsed);
+        WALLET_CHECK(parsed->GetParameter<uintBig>(TxParameterID::AtomicSwapSecretPrivateKey, SubTxIndex::BEAM_REDEEM_TX));
+
+        auto take = PrepareSwapTxParamsForAccept(*parsed);
+
+        WALLET_CHECK(take.GetTxID() == genuine.GetTxID());
+        WALLET_CHECK(*take.GetParameter<TxType>(TxParameterID::TransactionType) == TxType::AtomicSwap);
+        WALLET_CHECK(*take.GetParameter<Amount>(TxParameterID::Amount) == 300);
+        WALLET_CHECK(*take.GetParameter<Amount>(TxParameterID::AtomicSwapAmount) == 2000);
+        WALLET_CHECK(*take.GetParameter<AtomicSwapCoin>(TxParameterID::AtomicSwapCoin) == AtomicSwapCoin::Ethereum);
+        WALLET_CHECK(*take.GetParameter<WalletID>(TxParameterID::PeerAddr) == *genuine.GetParameter<WalletID>(TxParameterID::PeerAddr));
+        WALLET_CHECK(*take.GetParameter<Height>(TxParameterID::MinHeight) == 10);
+        WALLET_CHECK(take.GetParameter<Height>(TxParameterID::Lifetime));
+        WALLET_CHECK(take.GetParameter<Height>(TxParameterID::PeerResponseTime));
+        WALLET_CHECK(*take.GetParameter<bool>(TxParameterID::AtomicSwapIsBeamSide) == false);
+
+        // a taker is the initiator, and sends Beam only on the Beam side
+        WALLET_CHECK(*take.GetParameter<bool>(TxParameterID::IsInitiator) == true);
+        WALLET_CHECK(*take.GetParameter<bool>(TxParameterID::IsSender) == false);
+        WALLET_CHECK(*take.GetParameter<Timestamp>(TxParameterID::CreateTime) > oldTime);
+
+        WALLET_CHECK(!take.GetParameter<AtomicSwapTransaction::State>(TxParameterID::State));
+        WALLET_CHECK(!take.GetParameter<TxStatus>(TxParameterID::Status));
+        WALLET_CHECK(!take.GetParameter<WalletID>(TxParameterID::MyAddr));
+        WALLET_CHECK(!take.GetParameter<std::string>(TxParameterID::AtomicSwapPeerPublicKey));
+        WALLET_CHECK(!take.GetParameter<Height>(TxParameterID::AtomicSwapExternalLockTime));
+        WALLET_CHECK(!take.GetParameter<uintBig>(TxParameterID::AtomicSwapSecretPrivateKey, SubTxIndex::BEAM_REDEEM_TX));
+    }
 #endif // BEAM_ATOMIC_SWAP_SUPPORT
 
     void TestMalformedTxParameter()
@@ -6407,6 +6465,7 @@ int main()
     TestMalformedTxParameter();
 #ifdef BEAM_ATOMIC_SWAP_SUPPORT
     TestSwapRedeemParamsNotSettable();
+    TestSwapOfferAccept();
 #endif // BEAM_ATOMIC_SWAP_SUPPORT
     TestLateFailureReason();
     TestShieldedCoinTxID();

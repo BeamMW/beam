@@ -445,7 +445,7 @@ namespace beam::wallet
             }
         }
 
-        SwapOffer offer = SwapOffer(*txParams);
+        SwapOffer offer = SwapOffer(PrepareSwapTxParamsForAccept(*txParams));
         if (!data.comment.empty())
         {
             offer.SetParameter(TxParameterID::Message,
