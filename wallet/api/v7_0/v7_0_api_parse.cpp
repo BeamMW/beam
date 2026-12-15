@@ -210,7 +210,10 @@ namespace beam::wallet
         message.message = getMandatoryParam<NonEmptyString>(params, "message");
         auto km = getMandatoryParam<NonEmptyString>(params, "key_material");
         message.keyMaterial = from_hex(km);
-        return std::make_pair(message, MethodInfo());
+
+        MethodInfo info;
+        info.comment = message.message; // shown to the user for consent, must be exactly what's being signed
+        return std::make_pair(message, info);
     }
 
     void V70Api::getResponse(const JsonRpcId& id, const SignMessage::Response& res, json& msg)

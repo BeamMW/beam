@@ -203,7 +203,9 @@ namespace beam::wallet
                                 return info;
                             }
 
-                            if (acinfo.method == "process_invoke_data")
+                            // sign_message doesn't spend anything, but the key is selected by the DApp, and can belong to any
+                            // contract. The user should see what's being signed.
+                            if (acinfo.method == "process_invoke_data" || acinfo.method == "sign_message")
                             {
                                 CheckInfo info{false, *pres};
                                 return info;
@@ -344,6 +346,13 @@ namespace beam::wallet
                 {"isSpend", !parse.minfo.spend.empty()}
             };
 
+            const bool isSignMessage = (parse.acinfo.method == "sign_message");
+            if (isSignMessage)
+            {
+                // The comment is the message to sign. Clients that don't know this flag show it as a regular contract tx
+                info["isSignMessage"] = true;
+            }
+
             json amounts = json::array();
             bool isEnough = true;
 
@@ -389,7 +398,7 @@ namespace beam::wallet
             }
 
             info.push_back({"isEnough", isEnough});
-            printApproveLog("Get user consent for contract tx", getAppId(), getAppName(), info, amounts);
+            printApproveLog(isSignMessage ? "Get user consent for sign message" : "Get user consent for contract tx", getAppId(), getAppName(), info, amounts);
             ClientThread_getContractConsent(request, info, amounts);
         }
 

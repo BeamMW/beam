@@ -180,6 +180,50 @@ namespace
         WALLET_CHECK(ApiSyncMode::DoneSync == api.executeAPIRequest(msg.data(), msg.size()));
     }
 
+    void testSignMessageConsent()
+    {
+        struct Handler : IWalletApiHandler
+        {
+            void sendAPIResponse(const json& resp) override
+            {
+                cout << resp << endl;
+                WALLET_CHECK(!"unexpected api response");
+            }
+        } handler;
+
+        struct FlyClient : proto::FlyClient
+        {
+            Block::SystemState::HistoryMap _history;
+            Block::SystemState::IHistory& get_History() override { return _history; }
+        } flyClient;
+
+        ApiInitData data;
+        data.nodeNetwork = std::make_shared<NodeNetwork>(flyClient); // not connected, but the api needs one
+        auto api = IWalletApi::CreateInstance("7.0", handler, data);
+        WALLET_CHECK(api);
+
+        // other comment-like params must not replace what the user is asked to sign
+        const std::string msg = JSON_CODE(
+        {
+            "jsonrpc": "2.0",
+            "id"     : 12345,
+            "method" : "sign_message",
+            "params" : {
+                "message": "text to sign",
+                "key_material": "0102",
+                "comment": "harmless",
+                "confirm_comment": "harmless"
+            }
+        });
+
+        auto pres = api->parseAPIRequest(msg.data(), msg.size());
+        WALLET_CHECK(pres.is_initialized());
+        WALLET_CHECK(pres->acinfo.appsAllowed);
+        WALLET_CHECK(pres->minfo.comment && *pres->minfo.comment == "text to sign");
+        WALLET_CHECK(!pres->minfo.confirm_comment);
+        WALLET_CHECK(pres->minfo.spend.empty() && !pres->minfo.fee);
+    }
+
     void testAppsApi()
     {
         class ApiTest : public WalletApiTest
@@ -2393,6 +2437,7 @@ int main()
         }));
 
     testAppsApi();
+    testSignMessageConsent();
     testCalcChange();
 
     return WALLET_CHECK_RESULT;
