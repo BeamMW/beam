@@ -230,9 +230,9 @@ namespace beam
 				if (pPrev && ((*pPrev) > (*r.m_pKernel)))
 					Fail_Order(); // wrong order
 
-				r.m_pKernel->TestValid(m_Height.m_Min, m_Sigma);
-
 				HandleElementHeightStrict(r.m_pKernel->get_EffectiveHeightRange());
+
+				r.m_pKernel->TestValid(m_Height.m_Min, m_Sigma);
 			}
 
 			if (bHandleTotals)
