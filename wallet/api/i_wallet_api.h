@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <string>
 #include <boost/optional.hpp>
 #include <nlohmann/json.hpp>
@@ -111,6 +112,10 @@ namespace beam::wallet
             Funds receive;
             beam::Amount fee = 0UL;
             bool spendOffline = false;
+
+            // Set if the spend/receive are the limits (max spend, min receive) set by the app, the actual amounts may differ.
+            // Contains the assets that have a limit. A receive of any other asset isn't guaranteed.
+            boost::optional<std::set<beam::Asset::ID>> limits;
 
             boost::optional<std::string> title;
             boost::optional<std::string> comment;

@@ -372,6 +372,10 @@ namespace beam::wallet
                     {"assetID", assetId},
                     {"spend",   true}
                 });
+                if (parse.minfo.limits && parse.minfo.limits->count(assetId))
+                {
+                    amounts.back()["limit"] = "max";
+                }
 
                 beam::AmountBig::Number totalAmount = amount;
                 if (assetId == beam::Asset::s_BeamID)
@@ -395,6 +399,11 @@ namespace beam::wallet
                     {"assetID", sinfo.first},
                     {"spend",   false}
                 });
+                if (parse.minfo.limits)
+                {
+                    // "none" - the app set the limits, but not for this asset, hence the amount isn't guaranteed
+                    amounts.back()["limit"] = parse.minfo.limits->count(sinfo.first) ? "min" : "none";
+                }
             }
 
             info.push_back({"isEnough", isEnough});

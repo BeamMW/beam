@@ -2105,6 +2105,7 @@ namespace
             {
                 auto it = pres->minfo.spend.find(0);
                 WALLET_CHECK((pres->minfo.spend.end() != it) && (it->second == AmountBig::Number(deposit)));
+                WALLET_CHECK(pres->minfo.limits && pres->minfo.limits->count(0)); // shown as a limit, not as the exact amount
             }
 
             // the app was created with no privilege, the stored data can't claim more

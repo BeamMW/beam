@@ -941,6 +941,13 @@ namespace beam::wallet
         info.confirm_comment = getOptionalParam<std::string>(params, "confirm_comment");
 
         const auto fullSpend = realData.get_SpendWorstCase();
+        if (realData.HasExplicitMaxSpend())
+        {
+            info.limits.emplace();
+            for (const auto& x: realData.m_SpendMax)
+                info.limits->insert(x.first);
+        }
+
         for (const auto& spend: fullSpend)
         {
             if (spend.second < 0)
